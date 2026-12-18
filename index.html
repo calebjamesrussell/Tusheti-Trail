@@ -58,6 +58,7 @@
   td, th { border: 1px solid var(--accent); padding: 4px 10px; text-align: left; }
   .choice { display: block; width: 100%; text-align: left; margin: 6px 0; }
   .small { font-size: 12px; color: #555; }
+  .art { display:block; width:100%; border:2px solid var(--accent); margin:8px 0; image-rendering: pixelated; }
 </style>
 </head>
 <body>
@@ -94,6 +95,8 @@ const FOODS = {
   freshMeat:{label:"Fresh meat",   days: 2,  price: 0 },
   berries: { label: "Berries",      days: 3,  price: 1 },
 };
+
+const EVENT_IMG = { river:"event-river", wolves:"event-wolves", bandits:"event-bandits", storm:"event-storm" };
 
 const EVENTS = [
   { id:"river", text:"Snowmelt has swollen the river at the ford.", choices:[
@@ -212,6 +215,7 @@ function render(html){ game.innerHTML = html; }
 function showStart(){
   render(`
     <h1>TUSHEti TRAIL</h1>
+    <img class="art" src="assets/title.jpg" alt="Caravan heading for the mountains">
     <div class="subtitle">A journey over the Abano Pass into Tusheti.</div>
     <div class="panel">
       <p>You stand at the edge of the Kakheti lowlands. Ahead: the mountains, the pass, the high villages of Tusheti.</p>
@@ -229,6 +233,7 @@ function showMorning(){
   const loc = location();
   render(`
     <h2>Day ${S.day} — ${season()} — ${loc.name} (${S.km} km)</h2>
+    <img class="art" src="assets/${loc.kind==="village"?"village":(loc.kind==="camp"||loc.kind==="pass"?"camp":"trail")}.jpg" alt="${loc.name}">
     <div class="statusbar">
       <span>Weather: ${S.weather}</span><span>Coin: ${S.inv.coin}</span><span>Food: ${totalFood()} units</span>
     </div>
@@ -346,6 +351,7 @@ function fireEvent(){
 function showEvent(ev){
   render(`
     <h2>On the trail</h2>
+    <img class="art" src="assets/${EVENT_IMG[ev.id]||"trail"}.jpg" alt="event">
     <div class="panel"><p>${ev.text}</p>
     ${ev.choices.map((c,i)=>`<button class="choice" onclick="pickEvent(${i})">${c.t}</button>`).join("")}
     </div>
@@ -373,6 +379,7 @@ function showVillage(){
   const loc=location();
   render(`
     <h2>${loc.name}</h2>
+    <img class="art" src="assets/village.jpg" alt="${loc.name}">
     <div class="panel">
       <p>A highland village of stone towers. Smoke rises from the hearths.</p>
       <button class="choice" onclick="buyMenu()">Buy supplies</button>
@@ -386,6 +393,7 @@ function showVillage(){
 function buyMenu(){
   render(`
     <h2>Market — coin: ${S.inv.coin}</h2>
+    <img class="art" src="assets/market.jpg" alt="village market">
     <table><tr><th>Item</th><th>Price</th><th></th></tr>
     ${Object.keys(FOODS).map(k=>`<tr><td>${FOODS[k].label} (keeps ~${FOODS[k].days}d)</td><td>${FOODS[k].price}</td>
       <td><button onclick="buy('${k}')" ${S.inv.coin<FOODS[k].price?"disabled":""}>Buy</button></td></tr>`).join("")}
@@ -419,6 +427,7 @@ function news(){
 function showCamp(){
   render(`
     <h2>Camp</h2>
+    <img class="art" src="assets/camp.jpg" alt="mountain camp">
     <div class="panel">
       <p>A cold camp on the mountainside. Little shelter from the wind.</p>
       <button class="choice" onclick="campRest()">Rest here</button>
