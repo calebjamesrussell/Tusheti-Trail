@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Tusheti Trail</title>
+<style>
+  :root {
+    --ink: #1a1a1a;
+    --paper: #f4ecd8;
+    --panel: #e8dfc8;
+    --accent: #5a4632;
+    --danger: #8a2f2f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: #2b2b2b;
+    color: var(--ink);
+    font-family: "Courier New", monospace;
+    display: flex;
+    justify-content: center;
+    padding: 24px;
+    margin: 0;
+  }
+  #game {
+    background: var(--paper);
+    border: 4px solid var(--accent);
+    width: 760px;
+    min-height: 520px;
+    padding: 20px 24px;
+  }
+  h1 { font-size: 28px; margin: 0 0 4px 0; letter-spacing: 2px; }
+  h2 { font-size: 18px; margin: 0 0 12px 0; border-bottom: 2px solid var(--accent); padding-bottom: 6px; }
+  .subtitle { color: var(--accent); margin-bottom: 16px; }
+  button {
+    font-family: inherit;
+    font-size: 15px;
+    background: var(--panel);
+    border: 2px solid var(--accent);
+    padding: 8px 14px;
+    margin: 4px 4px 4px 0;
+    cursor: pointer;
+  }
+  button:hover { background: var(--accent); color: var(--paper); }
+  button:disabled { opacity: 0.4; cursor: default; }
+  .panel {
+    border: 2px solid var(--accent);
+    background: var(--panel);
+    padding: 12px 16px;
+    margin: 10px 0;
+  }
+  .statusbar { display: flex; flex-wrap: wrap; gap: 14px; font-size: 14px; margin: 8px 0; }
+  .statusbar span { white-space: nowrap; }
+  .log { font-size: 14px; line-height: 1.5; }
+  .log p { margin: 4px 0; }
+  .dead { color: var(--danger); }
+  .mold { color: #4a6b2f; }
+  table { border-collapse: collapse; font-size: 14px; }
+  td, th { border: 1px solid var(--accent); padding: 4px 10px; text-align: left; }
+  .choice { display: block; width: 100%; text-align: left; margin: 6px 0; }
+  .small { font-size: 12px; color: #555; }
+</style>
+</head>
+<body>
+<div id="game"></div>
+<script>
+"use strict";
+/* ============================================================
+   TUSHEti TRAIL — playable skeleton
+   Faithful 1990s Oregon Trail-style loop. Names list is a
+   placeholder until Caleb & Mari provide the real one.
+   ============================================================ */
+
+const NAME_POOL = ["Nino","Giorgi","Tamara","Levan","Kote","Eka","Bacho","Sopo","Davit","Lela","Zura","Maka"];
+const START_LOCATIONS = [
+  { name: "Alvani, Kakheti lowlands", km: 0,  kind: "village" },
+  { name: "Tsinandali road", km: 12, kind: "trail" },
+  { name: "Village outskirts", km: 22, kind: "village" },
+  { name: "Lower mountain forests", km: 35, kind: "trail" },
+  { name: "Abano Pass base camp", km: 52, kind: "camp" },
+  { name: "Abano Pass, lower slopes", km: 60, kind: "pass" },
+  { name: "Abano Pass, high camp", km: 68, kind: "camp" },
+  { name: "Abano Pass summit (2850 m)", km: 74, kind: "pass" },
+  { name: "Omalo, Tusheti", km: 82, kind: "village" },
+  { name: "Road to Dartlo", km: 95, kind: "trail" },
+  { name: "Dartlo", km: 108, kind: "village" },
+  { name: "Verkhovani", km: 120, kind: "village" },
+  { name: "Shatili, Khevsureti", km: 140, kind: "village" },
+];
+
+const FOODS = {
+  bread:   { label: "Bread",        days: 6,  price: 2 },
+  cheese:  { label: "Cheese",       days: 10, price: 3 },
+  driedMeat:{label: "Dried meat",  days: 30, price: 5 },
+  freshMeat:{label:"Fresh meat",   days: 2,  price: 0 },
+  berries: { label: "Berries",      days: 3,  price: 1 },
+};
+
+const EVENTS = [
+  { id:"river", text:"Snowmelt has swollen the river at the ford.", choices:[
+    {t:"Ford it anyway", fx:s=>{ if(Math.random()<0.5){s.log("The current catches the mule. Supplies are lost.", "dead"); s.loseFood(20); s.hurtRandom(40);} else s.log("You cross, soaked but safe."); }},
+    {t:"Wait a day for the water to drop", fx:s=>{ s.day++; s.log("You wait. The water drops overnight."); }},
+    {t:"Search upstream for a shallower crossing", fx:s=>{ if(Math.random()<0.6){s.log("You find a shallow crossing.");} else {s.log("No luck. The river stays high."); s.hurtRandom(15);} }},
+  ]},
+  { id:"wolves", text:"Wolf tracks circle the camp in the night.", choices:[
+    {t:"Post a watch", fx:s=>{ s.log("The watch keeps the wolves away. One member is tired."); s.party.forEach(p=>{if(p.alive)p.hunger+=10;}); }},
+    {t:"Sleep undisturbed", fx:s=>{ if(Math.random()<0.4){ s.log("Something took food from the stores in the night.","dead"); s.loseFood(10);} else s.log("The night passes quietly."); }},
+  ]},
+  { id:"mule", text:"A pack mule has wandered off on the scree slope.", choices:[
+    {t:"Search for it", fx:s=>{ if(Math.random()<0.7){s.log("You find the mule, laden and stubborn.");} else {s.log("You search until dark. The mule is gone.","dead"); s.loseFood(8);} }},
+    {t:"Leave it", fx:s=>{ s.log("You leave the mule with its load.","dead"); s.loseFood(8); }},
+  ]},
+  { id:"altitude", text:"A party member has a headache and nausea. Altitude sickness.", choices:[
+    {t:"Push on", fx:s=>{ const p=s.party.find(p=>p.alive); if(p){p.health-=45; s.log(p.name+" grows weaker.","dead");} }},
+    {t:"Make camp and rest", fx:s=>{ s.log("You camp until they recover."); s.rest(); }},
+    {t:"Send them back down", fx:s=>{ const p=s.party.find(p=>p.alive); if(p){p.alive=false; s.log(p.name+" turns back down the trail.","dead");} }},
+  ]},
+  { id:"horseshoe", text:"A horse has thrown a shoe on the rocks.", choices:[
+    {t:"Replace it (spare shoe)", fx:s=>{ if(s.inv.shoe>0){s.inv.shoe--; s.log("You fit a new shoe.");} else {s.log("You have no spare. The horse limps on.","dead"); s.hurtRandom(10);} }},
+    {t:"Continue barefoot", fx:s=>{ s.log("The horse limps. Its strength wanes.","dead"); s.hurtRandom(10); }},
+  ]},
+  { id:"storm", text:"A storm rolls in over the high trail.", choices:[
+    {t:"Press on", fx:s=>{ s.hurtRandom(25); s.log("Cold and wet, you keep moving."); }},
+    {t:"Shelter under a rock overhang", fx:s=>{ s.day++; s.log("You wait out the storm. A day is lost."); }},
+  ]},
+  { id:"bandits", text:"Armed men block the road and demand a toll.", choices:[
+    {t:"Pay", fx:s=>{ if(s.inv.coin>=10){s.inv.coin-=10; s.log("You pay the toll.");} else {s.log("You have not enough. They take food instead.","dead"); s.loseFood(15);} }},
+    {t:"Refuse and ride on", fx:s=>{ if(Math.random()<0.5){s.log("They let you pass.");} else {s.hurtRandom(35); s.log("A fight. Someone is hurt.","dead");} }},
+    {t:"Hide with the caravan", fx:s=>{ if(s.party.filter(p=>p.alive).length<=2){s.log("Your small caravan slips past unseen.");} else {s.log("Too many mouths. They spot you."); s.loseFood(10);} }},
+  ]},
+  { id:"fall", text:"Someone falls on the trail.", choices:[
+    {t:"Treat with medicine", fx:s=>{ if(s.inv.medicine>0){s.inv.medicine--; s.log("The medicine helps.");} else {s.log("No medicine. They must rest."); s.hurtRandom(30);} }},
+    {t:"Let them rest a day", fx:s=>{ s.hurtRandom(10); s.day++; s.log("A day of rest."); }},
+  ]},
+  { id:"tower", text:"An abandoned tower stands on the hillside.", choices:[
+    {t:"Search it", fx:s=>{ if(Math.random()<0.5){s.log("You find old bread. Check it for mold."); s.addFood("bread",2);} else s.log("Nothing but dust."); }},
+    {t:"Pass by", fx:s=>s.log("You pass the tower in silence.")},
+  ]},
+  { id:"stranger", text:"A lone traveler is heading your way.", choices:[
+    {t:"Take them in", fx:s=>{ const n=pickName(); s.party.push(newMember(n)); s.log(n+" joins the party."); }},
+    {t:"Trade food for news", fx:s=>{ if(s.totalFood()>=5){s.loseFood(5); s.log("They share news of the pass ahead.");} else s.log("You have nothing to trade."); }},
+    {t:"Pass by", fx:s=>s.log("You nod and pass.")},
+  ]},
+  { id:"mold", text:"You check the stores. Something has gone moldy.", choices:[
+    {t:"Throw it out", fx:s=>{ s.log("You throw out the spoiled food.","dead"); s.loseFood(8); }},
+    {t:"Cut away the mold and eat it", fx:s=>{ s.log("You eat around the mold. Risky."); s.hurtRandom(20); }},
+  ]},
+  { id:"hut", text:"A shepherd's hut. The shepherd offers shelter and a meal.", choices:[
+    {t:"Accept", fx:s=>{ if(s.inv.coin>=2){s.inv.coin-=2; s.log("A warm meal and a dry bed."); s.party.forEach(p=>{if(p.alive)p.health=Math.min(100,p.health+20);});} else {s.log("You cannot pay. He waves you on.");} }},
+    {t:"Camp outside", fx:s=>s.log("You camp in the cold outside.")},
+  ]},
+  { id:"fog", text:"Dense fog closes in on the pass. You can barely see the trail.", choices:[
+    {t:"Wait it out", fx:s=>{ s.day++; s.log("The fog lifts by morning."); }},
+    {t:"Follow the markers carefully", fx:s=>{ if(Math.random()<0.5){s.log("You keep the trail.");} else {s.log("You stray. Time is lost finding the path again.","dead"); s.hurtRandom(15);} }},
+  ]},
+  { id:"dispute", text:"Two party members argue over rations.", choices:[
+    {t:"Split rations evenly", fx:s=>s.log("The argument settles.")},
+    {t:"Ignore it", fx:s=>{ if(Math.random()<0.3){const p=s.party.filter(p=>p.alive)[1]; if(p){p.alive=false; s.log(p.name+" leaves the party in anger.","dead");}} else s.log("The argument fades."); }},
+  ]},
+  { id:"clear", text:"A rare clear day above the clouds on the pass.", choices:[
+    {t:"Forced march", fx:s=>{ s.log("You cover extra distance, exhausted."); s.party.forEach(p=>{if(p.alive)p.hunger+=15;}); s.km+=6; }},
+    {t:"Travel steady and take in the view", fx:s=>{ s.log("A good day on the trail."); s.party.forEach(p=>{if(p.alive)p.health=Math.min(100,p.health+5);}); }},
+  ]},
+];
+
+/* ---------- game state ---------- */
+let S = null;
+const game = document.getElementById("game");
+
+function pickName(){
+  const avail = NAME_POOL.filter(n => !S.party.some(p=>p.name===n));
+  return (avail.length? avail : NAME_POOL)[Math.floor(Math.random()*(avail.length?avail.length:NAME_POOL.length))];
+}
+function newMember(name){
+  return { name, alive:true, health:100, hunger:0,
+    skills:["travel"],
+    specialty: ["hunting","foraging","first aid","mountain lore"][Math.floor(Math.random()*4)] };
+}
+function shuffle(a){ for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; }
+
+function newGame(partySize){
+  S = {
+    day: 1, km: 0, coin: 20, pace:"steady", rations:"full", activity:"travel",
+    party: [], inv: { bread:3, cheese:2, driedMeat:1, freshMeat:0, berries:1, medicine:1, shoe:1 },
+    foodAge: {}, // food unit ages tracked loosely by day bought — simplified: global per-type age
+    foodBought: {}, weather: "clear", log: [], over: false,
+  };
+  for(let i=0;i<partySize;i++) S.party.push(newMember(pickName()));
+  Object.keys(S.inv).forEach(k=>{ if(FOODS[k]) S.foodBought[k]=1; });
+  showStart();
+}
+
+/* ---------- helpers ---------- */
+S_ = () => S;
+function aliveParty(){ return S.party.filter(p=>p.alive); }
+function totalFood(){ let t=0; for(const k in S.inv) if(FOODS[k]) t+=S.inv[k]; return t; }
+function addFood(type,n){ S.inv[type]=(S.inv[type]||0)+n; S.foodBought[type]=S.day; }
+function loseFood(n){
+  let left=n;
+  const order=["freshMeat","berries","bread","cheese","driedMeat"];
+  for(const k of order){ if(left<=0)break; const take=Math.min(S.inv[k]||0,left); S.inv[k]-=take; left-=take; }
+}
+function hurtRandom(n){ const p=aliveParty(); if(p.length){ const m=p[Math.floor(Math.random()*p.length)]; m.health-=n; } }
+function rest(){ aliveParty().forEach(p=>p.health=Math.min(100,p.health+25)); }
+function location(){ let best=START_LOCATIONS[0]; for(const l of START_LOCATIONS) if(S.km>=l.km) best=l; return best; }
+function season(){ if(S.day<20) return "Late spring"; if(S.day<45) return "Early summer"; if(S.day<70) return "Late summer"; return "Autumn — snow returns to the pass"; }
+function weatherRoll(){ const r=Math.random(); if(S.km>=52){ return r<0.25?"storm":(r<0.5?"fog":"clear"); } return r<0.15?"rain":(r<0.3?"overcast":"clear"); }
+function log(msg, cls){ S.log.push({msg, cls:cls||""}); }
+
+/* ---------- screens ---------- */
+function render(html){ game.innerHTML = html; }
+
+function showStart(){
+  render(`
+    <h1>TUSHEti TRAIL</h1>
+    <div class="subtitle">A journey over the Abano Pass into Tusheti.</div>
+    <div class="panel">
+      <p>You stand at the edge of the Kakheti lowlands. Ahead: the mountains, the pass, the high villages of Tusheti.</p>
+      <p>Choose how you begin:</p>
+      <button class="choice" onclick="newGame(1)">Travel alone</button>
+      <button class="choice" onclick="newGame(3)">Travel with a party of three</button>
+      <button class="choice" onclick="newGame(4)">Travel with a party of four</button>
+    </div>
+    <p class="small">A faithful trail game. Death and hardship are part of the road.</p>
+  `);
+}
+
+function showMorning(){
+  if(checkEnd()) return;
+  const loc = location();
+  render(`
+    <h2>Day ${S.day} — ${season()} — ${loc.name} (${S.km} km)</h2>
+    <div class="statusbar">
+      <span>Weather: ${S.weather}</span><span>Coin: ${S.inv.coin}</span><span>Food: ${totalFood()} units</span>
+    </div>
+    <div class="panel">
+      <b>Party:</b>
+      <table><tr><th>Name</th><th>Health</th><th>Hunger</th><th>Specialty</th></tr>
+      ${S.party.map(p=>`<tr class="${p.alive?"":"dead"}"><td>${p.name}${p.alive?"":" — dead"}</td><td>${p.alive?state(p.health):"—"}</td><td>${p.alive?p.hunger+"%":"—"}</td><td>${p.specialty||"—"}</td></tr>`).join("")}
+      </table>
+    </div>
+    <div class="panel">
+      <b>Pace:</b>
+      <button onclick="setPace('resting')" ${S.pace==="resting"?"disabled":""}>Resting</button>
+      <button onclick="setPace('steady')" ${S.pace==="steady"?"disabled":""}>Steady</button>
+      <button onclick="setPace('forced')" ${S.pace==="forced"?"disabled":""}>Forced march</button>
+      <br><b>Rations:</b>
+      <button onclick="setRations('minimal')" ${S.rations==="minimal"?"disabled":""}>Minimal</button>
+      <button onclick="setRations('half')" ${S.rations==="half"?"disabled":""}>Half</button>
+      <button onclick="setRations('full')" ${S.rations==="full"?"disabled":""}>Full</button>
+      <br><b>Today:</b>
+      <button onclick="setActivity('travel')" ${S.activity==="travel"?"disabled":""}>Travel</button>
+      <button onclick="setActivity('hunt')">Hunt</button>
+      <button onclick="setActivity('forage')">Forage</button>
+      <button onclick="setActivity('rest')">Rest</button>
+    </div>
+    <button onclick="runDay()">Begin the day</button>
+    <button onclick="showInventory()">Inventory</button>
+  `);
+}
+function state(h){ return h>70?"Healthy":(h>40?"Poor":(h>0?"Serious":"Dead")); }
+function setPace(p){ S.pace=p; showMorning(); }
+function setRations(r){ S.rations=r; showMorning(); }
+function setActivity(a){ S.activity=a; showMorning(); }
+
+function showInventory(){
+  render(`
+    <h2>Inventory</h2>
+    <table><tr><th>Item</th><th>Qty</th><th>Condition</th></tr>
+    ${Object.keys(S.inv).filter(k=>FOODS[k]||k==="medicine"||k==="shoe").map(k=>{
+      let cond="—";
+      if(FOODS[k]){ const age=S.day-(S.foodBought[k]||1); const d=FOODS[k].days; cond = age>=d? '<span class="mold">MOLDY</span>' : age>=d-2? "spoiling soon" : "fresh"; }
+      return `<tr><td>${FOODS[k]?FOODS[k].label:k}</td><td>${S.inv[k]}</td><td>${cond}</td></tr>`;}).join("")}
+    <tr><td>Coin</td><td>${S.inv.coin}</td><td>—</td></tr></table>
+    <br><button onclick="showMorning()">Back</button>
+  `);
+}
+
+/* ---------- the day loop ---------- */
+function runDay(){
+  S.weather = weatherRoll();
+  const loc = location();
+  const living = aliveParty();
+  if(!living.length){ return endRun("The whole party is dead."); }
+
+  // activity
+  if(S.activity==="hunt"){
+    const skill = living.some(p=>p.specialty==="hunting");
+    const r=Math.random();
+    if(r<0.3){ addFood("freshMeat", skill?3:2); log(`You hunted: ${skill?3:2} fresh meat.`); }
+    else if(r<0.5){ addFood("freshMeat",1); log("You hunted: 1 hare."); }
+    else { log("The hunt finds nothing."); }
+    if(Math.random()<0.15){ hurtRandom(20); log("The hunt is dangerous. Someone is hurt.","dead"); }
+  } else if(S.activity==="forage"){
+    const skill = living.some(p=>p.specialty==="foraging");
+    if(Math.random()<(skill?0.1:0.3)){ hurtRandom(25); log("Poisonous mushrooms. Someone is ill.","dead"); }
+    else { addFood("berries", skill?3:2); log(`You foraged: ${skill?3:2} berries.`); }
+  } else if(S.activity==="rest"){
+    rest(); log("The party rests. Health improves.");
+  } else {
+    // travel
+    let dist = S.pace==="resting"?0:(S.pace==="steady"?8:13);
+    const rough = loc.kind==="pass"||loc.kind==="trail";
+    if(rough && S.pace!=="resting") dist = Math.max(3, dist-2);
+    S.km += dist;
+    log(`You traveled ${dist} km. Now at ${location().name}.`);
+    // random event
+    if(Math.random()<0.45){ fireEvent(); }
+  }
+
+  // evening: eat per person
+  const rationMult = S.rations==="full"?1:(S.rations==="half"?0.6:0.3);
+  let need = living.length * rationMult;
+  if(totalFood() >= need){ loseFood(Math.ceil(need)); }
+  else { loseFood(totalFood()); log("There is not enough food. Everyone goes hungry.","dead"); }
+  living.forEach(p=>{
+    const fed = rationMult>=0.9? 0 : (rationMult>=0.5? 15 : 35);
+    p.hunger = Math.max(0, p.hunger + 20 + (S.pace==="forced"?10:0) - fed*0); // hunger rises with exertion
+    p.hunger = Math.min(100, p.hunger + (rationMult>=0.9? 5 : rationMult>=0.5? 15 : 30));
+    if(p.hunger>=100){ p.health-=20; log(p.name+" is starving.","dead"); }
+    else if(p.hunger>70){ p.health-=5; }
+    p.health = Math.min(100, p.health + (S.pace==="resting"?8:0));
+  });
+
+  // spoilage tick
+  for(const k of Object.keys(FOODS)){
+    const age = S.day - (S.foodBought[k]||1);
+    if(FOODS[k] && S.inv[k]>0 && age>=FOODS[k].days){
+      S.inv[k]=0; log(`The ${FOODS[k].label.toLowerCase()} has gone moldy and was thrown out.`,"mold");
+    }
+  }
+
+  // deaths
+  S.party.forEach(p=>{ if(p.alive && p.health<=0){ p.alive=false; log(p.name+" has died.","dead"); } });
+
+  S.day++;
+  if(checkEnd()) return;
+  showEvening();
+}
+
+function fireEvent(){
+  const ev = EVENTS[Math.floor(Math.random()*EVENTS.length)];
+  S._pendingEvent = ev;
+  showEvent(ev);
+}
+
+function showEvent(ev){
+  render(`
+    <h2>On the trail</h2>
+    <div class="panel"><p>${ev.text}</p>
+    ${ev.choices.map((c,i)=>`<button class="choice" onclick="pickEvent(${i})">${c.t}</button>`).join("")}
+    </div>
+  `);
+}
+function pickEvent(i){
+  const ev=S._pendingEvent; S._pendingEvent=null;
+  ev.choices[i].fx(S);
+  showEvening();
+}
+
+function showEvening(){
+  render(`
+    <h2>Evening — Day ${S.day-1} summary</h2>
+    <div class="panel log">
+      ${S.log.slice(-8).map(l=>`<p class="${l.cls}">${l.msg}</p>`).join("")}
+    </div>
+    <button onclick="showMorning()">Sleep — next day</button>
+    ${location().kind==="village"?`<button onclick="showVillage()">Enter ${location().name}</button>`:""}
+    ${location().kind==="camp"?`<button onclick="showCamp()">Make camp</button>`:""}
+  `);
+}
+
+function showVillage(){
+  const loc=location();
+  render(`
+    <h2>${loc.name}</h2>
+    <div class="panel">
+      <p>A highland village of stone towers. Smoke rises from the hearths.</p>
+      <button class="choice" onclick="buyMenu()">Buy supplies</button>
+      <button class="choice" onclick="recruit()">Look for travelers to join</button>
+      <button class="choice" onclick="restVillage()">Rest a day (heal, costs food)</button>
+      <button class="choice" onclick="news()">Ask for news</button>
+      <button class="choice" onclick="showMorning()">Leave the village</button>
+    </div>
+  `);
+}
+function buyMenu(){
+  render(`
+    <h2>Market — coin: ${S.inv.coin}</h2>
+    <table><tr><th>Item</th><th>Price</th><th></th></tr>
+    ${Object.keys(FOODS).map(k=>`<tr><td>${FOODS[k].label} (keeps ~${FOODS[k].days}d)</td><td>${FOODS[k].price}</td>
+      <td><button onclick="buy('${k}')" ${S.inv.coin<FOODS[k].price?"disabled":""}>Buy</button></td></tr>`).join("")}
+    <tr><td>Medicine</td><td>6</td><td><button onclick="buy('medicine')" ${S.inv.coin<6?"disabled":""}>Buy</button></td></tr>
+    <tr><td>Spare horseshoe</td><td>4</td><td><button onclick="buy('shoe')" ${S.inv.coin<4?"disabled":""}>Buy</button></td></tr></table>
+    <br><button onclick="showVillage()">Back</button>
+  `);
+}
+function buy(k){
+  const price = FOODS[k]? FOODS[k].price : (k==="medicine"?6:4);
+  if(S.inv.coin>=price){ S.inv.coin-=price; S.inv[k]=(S.inv[k]||0)+1; if(FOODS[k]) S.foodBought[k]=S.day; log(`Bought ${FOODS[k]?FOODS[k].label:k}.`); }
+  buyMenu();
+}
+function recruit(){
+  const n=pickName();
+  render(`
+    <h2>In the village</h2>
+    <div class="panel">
+      <p>${n} is heading over the pass and asks to join your party. Specialty: <b>${["hunting","foraging","first aid","mountain lore"][Math.floor(Math.random()*4)]}</b>.</p>
+      <button class="choice" onclick="acceptRecruit('${n}')">Accept</button>
+      <button class="choice" onclick="showVillage()">Decline</button>
+    </div>
+  `);
+}
+function acceptRecruit(n){ S.party.push(newMember(n)); log(n+" joins the party."); showVillage(); }
+function restVillage(){ S.day++; rest(); loseFood(aliveParty().length); log("You rest a day in the village."); showVillage(); }
+function news(){
+  const tips=["They say wolves have been seen near the high camp.","Snow is expected on the pass soon.","The river fords are high with snowmelt.","A trader says bandits ride the lower road."];
+  render(`<h2>News</h2><div class="panel"><p>${tips[Math.floor(Math.random()*tips.length)]}</p></div><button onclick="showVillage()">Back</button>`);
+}
+function showCamp(){
+  render(`
+    <h2>Camp</h2>
+    <div class="panel">
+      <p>A cold camp on the mountainside. Little shelter from the wind.</p>
+      <button class="choice" onclick="campRest()">Rest here</button>
+      <button class="choice" onclick="showMorning()">Continue the journey</button>
+    </div>
+  `);
+}
+function campRest(){ S.day++; rest(); loseFood(aliveParty().length); log("You rest at camp. Health improves, food is eaten."); showMorning(); }
+
+/* ---------- endings & scoring ---------- */
+function checkEnd(){
+  if(!aliveParty().length){ endRun("The whole party has died."); return true; }
+  if(totalFood()<=0 && S.activity!=="forage"){ /* still can forage; only end if truly stuck */ }
+  if(S.day>90){ endRun("Winter closes the pass. You turn back to the lowlands."); return true; }
+  return false;
+}
+function endRun(reason){
+  if(S.over) return; S.over=true;
+  const living=aliveParty();
+  let score=0;
+  score += living.length*100;
+  living.forEach(p=>{ if(p.health>70) score+=50; });
+  score += S.km*2;
+  score += totalFood()*5 + S.inv.coin*2 + (S.inv.medicine||0)*10 + (S.inv.shoe||0)*5;
+  score -= (S.party.length-living.length)*150;
+  const rank = score>=1200?"Legend of the Trail":(score>=800?"Experienced Traveler":(score>=500?"Tired but Alive":(score>=250?"Barely Made It":"The Trail Claims Another")));
+  render(`
+    <h1>THE JOURNEY ENDS</h1>
+    <div class="panel"><p>${reason}</p></div>
+    <div class="panel">
+      <table>
+        <tr><th>Survivors</th><td>${living.map(p=>p.name).join(", ")||"none"} (+${living.length*100})</td></tr>
+        <tr><th>Distance reached</th><td>${S.km} km — ${location().name} (+${S.km*2})</td></tr>
+        <tr><th>Supplies left</th><td>${totalFood()} food, ${S.inv.coin} coin (+${totalFood()*5+S.inv.coin*2})</td></tr>
+        <tr><th>Deaths</th><td>${S.party.length-living.length} (−${(S.party.length-living.length)*150})</td></tr>
+        <tr><th><b>Total</b></th><td><b>${score}</b></td></tr>
+      </table>
+      <h2 style="margin-top:14px">${rank}</h2>
+    </div>
+    <button onclick="showStart()">Start a new journey</button>
+  `);
+}
+
+showStart();
+</script>
+</body>
+</html>
